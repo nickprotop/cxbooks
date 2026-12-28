@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="cxbooks/cxbooks.csproj" />
+  <Project Path="cxbooks.Tests/cxbooks.Tests.csproj" />
+</Solution>
