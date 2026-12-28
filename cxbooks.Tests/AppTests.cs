@@ -123,6 +123,142 @@ public class AppTests
         Assert.Null(app.Session.Map);
     }
 
+    /// <summary>Where a text is on the map, without the card at its right.</summary>
+    private static Point Where(App app, string text)
+    {
+        const int MapColumns = 106;
+        var lines = app.Screen.Split('\n').Select(line => line[..Math.Min(line.Length, MapColumns)]).ToArray();
+        int row = Array.FindIndex(lines, line => line.Contains(text));
+        return row < 0 ? new Point(-1, -1) : new Point(lines[row].IndexOf(text, StringComparison.Ordinal), row);
+    }
+
+    private static async Task MovesTo(App app, string text, Point place)
+    {
+        for (int i = 0; i < 100 && Where(app, text) != place; i++) await Task.Delay(30);
+        Assert.Equal(place, Where(app, text));
+    }
+
+    private static async Task<(App App, string Title, Point At)> OpenMap(TestLibrary test)
+    {
+        var app = new App(test);
+        await app.Sees("The library is ready");
+        app.Key(ConsoleKey.Tab, '\t');
+        app.Key(ConsoleKey.Tab, '\t');
+        await app.Sees("Closest books");
+        await Task.Delay(200);
+        // A title near the middle can move without leaving the map. The one of the chosen book is drawn differently,
+        // and some titles are at the left of their dot.
+        var (title, at) = Enumerable.Range(0, 6).Select(i => $"Extra {i}").Where(title => title != app.Session.Current!.Title)
+            .Select(title => (title, Where(app, title))).Where(p => p.Item2.X >= 3 && app.Screen.Split('\n')[p.Item2.Y][p.Item2.X - 3] != ' ').OrderBy(p => Math.Abs(p.Item2.X - 50) + Math.Abs(p.Item2.Y - 24)).First();
+        return (app, title, at);
+    }
+
+    [Fact]
+    public async Task The_map_moves_with_the_mouse()
+    {
+        using var test = Books();
+        var (app, title, at) = await OpenMap(test);
+        using var _ = app;
+        var chosen = app.Session.Current;
+        void Mouse(int x, int y, params MouseFlags[] flags) => app.Driver.SimulateMouseEvent([.. flags], new Point(x, y));
+        // Towards the middle, or a title at the edge would leave the map.
+        int right = at.X > 50 ? -1 : 1, down = at.Y > 24 ? -1 : 1;
+        var moved = new Point(at.X + 4 * right, at.Y + 2 * down);
+        Mouse(50, 20, MouseFlags.Button1Pressed);
+        // A held button moves in steps, and terminals repeat the button with every step.
+        for (int step = 1; step <= 4; step++) Mouse(50 + step * right, 20 + step / 2 * down, MouseFlags.Button1Pressed, MouseFlags.ReportMousePosition);
+        Mouse(50 + 4 * right, 20 + 2 * down, MouseFlags.Button1Released);
+        await MovesTo(app, title, moved);
+        // The end of a drag is not a click on what is there.
+        Assert.Equal(chosen, app.Session.Current);
+        // Moving without the button does nothing.
+        Mouse(70, 30, MouseFlags.ReportMousePosition);
+        await Task.Delay(150);
+        Assert.Equal(moved, Where(app, title));
+        app.Key(ConsoleKey.Home);
+        await MovesTo(app, title, at);
+    }
+
+    [Fact]
+    public async Task The_wheel_and_a_double_click_zoom_where_the_mouse_is()
+    {
+        using var test = Books();
+        var (app, title, at) = await OpenMap(test);
+        using var _ = app;
+        // The pointer is on the dot of the book, which is three columns before its title.
+        var dot = new Point(at.X - 3, at.Y);
+        string all = app.Screen;
+        for (int i = 0; i < 3; i++) app.Driver.SimulateMouseEvent([MouseFlags.WheeledUp], dot);
+        for (int i = 0; i < 100 && app.Screen == all; i++) await Task.Delay(30);
+        await Task.Delay(150);
+        Assert.NotEqual(all, app.Screen);
+        var now = Where(app, title);
+        Assert.InRange(now.X, at.X - 2, at.X + 2);
+        Assert.InRange(now.Y, at.Y - 1, at.Y + 1);
+        for (int i = 0; i < 3; i++) app.Driver.SimulateMouseEvent([MouseFlags.WheeledDown], dot);
+        await MovesTo(app, title, at);
+
+        // A click also chooses the book, and the title of the chosen one is a column further.
+        var chosen = new Point(at.X + 1, at.Y);
+        app.Driver.SimulateClick(dot);
+        await MovesTo(app, title, chosen);
+        await Task.Delay(700);
+        string before = app.Screen;
+        app.Driver.SimulateDoubleClick(dot);
+        for (int i = 0; i < 100 && app.Screen == before; i++) await Task.Delay(30);
+        await Task.Delay(150);
+        Assert.NotEqual(before, app.Screen);
+        now = Where(app, title);
+        Assert.InRange(now.X, chosen.X - 3, chosen.X + 3);
+        Assert.InRange(now.Y, chosen.Y - 1, chosen.Y + 1);
+        app.Key(ConsoleKey.Home);
+        await MovesTo(app, title, chosen);
+    }
+
+    [Fact]
+    public async Task From_near_the_books_of_a_search_that_does_not_light_them_have_titles_too()
+    {
+        using var test = Books();
+        for (int i = 0; i < 30; i++)
+            test.Add(test.Novels, $"More {i:00}", [TestLibrary.Filler, $"{(i % 3 == 0 ? "schooner" : i % 3 == 1 ? "kitchen" : "electrode")} {(i % 2 == 0 ? "treasure" : "butter")} again and again"]);
+        using var app = new App(test, query: "θάλασσ");
+        await app.Sees("2 pages in 1 of 38 books");
+        app.Key(ConsoleKey.Tab, '\t');
+        await app.Sees("Closest books");
+        await Task.Delay(200);
+        int Titles() => app.Screen.Split('\n').Sum(line => System.Text.RegularExpressions.Regex.Count(line[..Math.Min(line.Length, 106)], "(More|Extra) \\d+"));
+        Assert.Equal(0, Titles());
+        app.Key(ConsoleKey.PageUp);
+        app.Key(ConsoleKey.PageUp);
+        for (int i = 0; i < 100 && Titles() == 0; i++) await Task.Delay(30);
+        Assert.InRange(Titles(), 1, 37);
+        // Every title is there once.
+        var seen = System.Text.RegularExpressions.Regex.Matches(string.Join('\n', app.Screen.Split('\n').Select(line => line[..Math.Min(line.Length, 106)])), "(More|Extra) \\d+").Select(match => match.Value).ToArray();
+        Assert.Equal(seen.Distinct(), seen);
+        app.Key(ConsoleKey.Home);
+        for (int i = 0; i < 100 && Titles() > 0; i++) await Task.Delay(30);
+        Assert.Equal(0, Titles());
+    }
+
+    [Theory]
+    [InlineData(ConsoleKey.LeftArrow, '\0', ConsoleModifiers.Shift, ConsoleKey.RightArrow, '\0')]
+    [InlineData(ConsoleKey.A, 'a', ConsoleModifiers.Alt, ConsoleKey.D, 'd')]
+    [InlineData(ConsoleKey.W, 'w', ConsoleModifiers.Alt, ConsoleKey.S, 's')]
+    public async Task Keys_move_the_map_and_not_the_book(ConsoleKey key, char c, ConsoleModifiers modifier, ConsoleKey back, char b)
+    {
+        using var test = Books();
+        var (app, title, at) = await OpenMap(test);
+        using var _ = app;
+        var chosen = app.Session.Current;
+        app.Key(key, c, modifier);
+        for (int i = 0; i < 100 && Where(app, title) == at; i++) await Task.Delay(30);
+        Assert.NotEqual(at, Where(app, title));
+        Assert.Equal(chosen, app.Session.Current);
+        Assert.Equal("", app.Session.Query);
+        app.Key(back, b, modifier);
+        await MovesTo(app, title, at);
+    }
+
     [Fact]
     public async Task Tab_and_clicks_go_through_the_screens()
     {

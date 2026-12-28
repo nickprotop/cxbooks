@@ -29,6 +29,14 @@ public abstract class Screen(Session session, Covers covers)
     /// <summary>A click on a cell.</summary>
     public virtual void Click(int column, int row) { }
 
+    /// <summary>The mouse moved to a cell with the button down, by so many cells.</summary>
+    public virtual void Drag(int column, int row, int columns, int rows) { }
+
+    /// <summary>The wheel turned over a cell.</summary>
+    public virtual void Wheel(int column, int row, bool up) { }
+
+    public virtual void DoubleClick(int column, int row) { }
+
     /// <summary>The screen came to the front.</summary>
     public virtual void Shown() { }
 

@@ -19,7 +19,7 @@ public sealed class MainWindow
     private readonly Screen[] _screens;
     private readonly LibraryScreen _library;
     private readonly PixelSurface _pixels = new();
-    private readonly CanvasControl _canvas;
+    private readonly MouseCanvas _canvas;
     private readonly Window _window;
     private readonly List<(int From, int To, Screen Screen)> _tabs = [];
     private Screen _screen;
@@ -33,9 +33,12 @@ public sealed class MainWindow
         _screens = [new SearchScreen(session, _covers), new MapScreen(session, _covers), new XRayScreen(session, _covers), _library];
         _screen = _library;
 
-        _canvas = new CanvasControl { Name = "canvas", AutoSize = true, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Fill };
+        _canvas = new MouseCanvas { Name = "canvas", AutoSize = true, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Fill };
         _canvas.Paint += (_, e) => Draw(e.Graphics);
         _canvas.CanvasMouseClick += (_, e) => Click(e.CanvasX, e.CanvasY);
+        _canvas.Dragged += (column, row, columns, rows) => Mouse(() => _screen.Drag(column, row, columns, rows));
+        _canvas.Wheeled += (column, row, up) => Mouse(() => _screen.Wheel(column, row, up));
+        _canvas.DoubleClicked += (column, row) => Mouse(() => _screen.DoubleClick(column, row));
         _window = new WindowBuilder(system).HideTitle().Borderless().Maximized().WithBackgroundColor(Look.Back).AddControl(_canvas).BuildAndShow();
         _window.PreviewKeyPressed += (_, e) =>
         {
@@ -129,6 +132,12 @@ public sealed class MainWindow
         }
         _screen.Click(column, row);
         if (_screen is LibraryScreen && _library.BookAt(column, row) is { State: BookState.Text }) Show(_screens[2]);
+        _canvas.Refresh();
+    }
+
+    private void Mouse(Action act)
+    {
+        act();
         _canvas.Refresh();
     }
 

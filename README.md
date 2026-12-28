@@ -68,12 +68,14 @@ The first start asks for a folder. `cxbooks status epilepticus` starts with a se
 | arrows | book and page; on the map, the closest book in that direction |
 | `Enter` | X-ray of the book, and back |
 | `PgUp`, `PgDn` | scroll; zoom on the map; other book in the X-ray |
+| `Shift`+arrows, `Alt`+`W` `A` `S` `D` | move the map; `Home` shows all of it |
 | `F2` | related words, subjects or names, in the X-ray |
 | `Esc`, `Ctrl+U` | clear the search |
 | `Ctrl+O` | options: folders, search, reading, converters |
 | `Ctrl+Q` | quit |
 
-The tabs, the results, the map and the covers can be clicked.
+The tabs, the results, the map and the covers can be clicked. The map moves when you drag it, and the wheel or a
+double click zooms; from near, the books have their titles.
 
 ## Good to know
 

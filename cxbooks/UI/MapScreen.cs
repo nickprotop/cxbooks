@@ -13,12 +13,21 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
     private const int MostTitles = 14;
     private const double MostZoom = 8;
     private const double ZoomStep = 1.5;
+    private const double WheelStep = 1.25;
+    // A key moves the map by this part of what is seen.
+    private const double KeyStep = 0.15;
+    // From here there is room between the books for their titles.
+    private const double TitlesFrom = 2;
     private double _zoom = 1;
+    private (double X, double Y) _centre = (0.5, 0.5);
+    private string? _followed;
+    /// <summary>Where the map was drawn, in pixels, and the first column after it.</summary>
+    private (int Left, int Top, int Across, int Down, int End) _area;
     private Dictionary<string, Book> _books = [];
     private (int X, int Y, string Id)[] _shown = [];
 
     public override string Name => "Map";
-    public override string Hint => "arrows book   PgUp PgDn zoom   Enter X-ray";
+    public override string Hint => "arrows book   Shift+arrows move   PgUp PgDn zoom   Home all   Enter X-ray";
 
     public override void Shown() => Session.WantMap();
 
@@ -26,16 +35,74 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
 
     public override bool Key(ConsoleKeyInfo key)
     {
+        // The letters alone go to the search box.
+        bool shift = (key.Modifiers & ConsoleModifiers.Shift) != 0, alt = (key.Modifiers & ConsoleModifiers.Alt) != 0;
         switch (key.Key)
         {
+            case ConsoleKey.UpArrow when shift:
+            case ConsoleKey.W when alt: Move(0, -KeyStep); return true;
+            case ConsoleKey.DownArrow when shift:
+            case ConsoleKey.S when alt: Move(0, KeyStep); return true;
+            case ConsoleKey.LeftArrow when shift:
+            case ConsoleKey.A when alt: Move(-KeyStep, 0); return true;
+            case ConsoleKey.RightArrow when shift:
+            case ConsoleKey.D when alt: Move(KeyStep, 0); return true;
             case ConsoleKey.UpArrow: Go(0, -1); return true;
             case ConsoleKey.DownArrow: Go(0, 1); return true;
             case ConsoleKey.LeftArrow: Go(-1, 0); return true;
             case ConsoleKey.RightArrow: Go(1, 0); return true;
-            case ConsoleKey.PageUp: _zoom = Math.Min(MostZoom, _zoom * ZoomStep); return true;
-            case ConsoleKey.PageDown: _zoom = Math.Max(1, _zoom / ZoomStep); return true;
+            case ConsoleKey.PageUp: ZoomWithKey(ZoomStep); return true;
+            case ConsoleKey.PageDown: ZoomWithKey(1 / ZoomStep); return true;
+            case ConsoleKey.Home: ShowAll(); return true;
             default: return false;
         }
+    }
+
+    /// <summary>Moves what is seen, by a part of it. The edge of the map can come to the middle, not further.</summary>
+    private void Move(double across, double down) =>
+        _centre = (Math.Clamp(_centre.X + across / _zoom, 0, 1), Math.Clamp(_centre.Y + down / _zoom, 0, 1));
+
+    private void ShowAll() => (_zoom, _centre) = (1, (0.5, 0.5));
+
+    /// <summary>Zooms so that a place of the map stays where it is on the screen.</summary>
+    private void ZoomAt((double X, double Y) place, double by)
+    {
+        const double Rounding = 1e-6;
+        double zoom = Math.Clamp(_zoom * by, 1, MostZoom), kept = _zoom / zoom;
+        // From far away it is the whole map again, wherever it was moved.
+        if (zoom <= 1 + Rounding) ShowAll();
+        else
+        {
+            _zoom = zoom;
+            _centre = (Math.Clamp(place.X + (_centre.X - place.X) * kept, 0, 1), Math.Clamp(place.Y + (_centre.Y - place.Y) * kept, 0, 1));
+        }
+    }
+
+    /// <summary>The keys zoom around the book in front, when it is seen.</summary>
+    private void ZoomWithKey(double by) => ZoomAt(Chosen is { } chosen && Sees(chosen, 1) ? (chosen.X, chosen.Y) : _centre, by);
+
+    private bool Sees(MapPoint point, double part) => Math.Max(Math.Abs(point.X - _centre.X), Math.Abs(point.Y - _centre.Y)) * _zoom <= part / 2;
+
+    private (double X, double Y) PlaceAt(int column, int row) =>
+        (((column + 0.5 - _area.Left) / _area.Across - 0.5) / _zoom + _centre.X, ((row * 2 + 1.0 - _area.Top) / _area.Down - 0.5) / _zoom + _centre.Y);
+
+    private bool IsOnMap(int column, int row) => _area.Across > 0 && _area.Down > 0 && row >= Top && column < _area.End;
+
+    public override void Drag(int column, int row, int columns, int rows)
+    {
+        if (IsOnMap(column, row)) Move(-(double)columns / _area.Across, -2.0 * rows / _area.Down);
+    }
+
+    public override void Wheel(int column, int row, bool up)
+    {
+        if (IsOnMap(column, row)) ZoomAt(PlaceAt(column, row), up ? WheelStep : 1 / WheelStep);
+    }
+
+    /// <summary>Goes nearer, and from the nearest back to the whole map.</summary>
+    public override void DoubleClick(int column, int row)
+    {
+        if (!IsOnMap(column, row)) return;
+        if (_zoom >= MostZoom) ShowAll(); else ZoomAt(PlaceAt(column, row), ZoomStep * ZoomStep);
     }
 
     /// <summary>To the closest book in a direction. A book far to the side counts as further.</summary>
@@ -78,15 +145,16 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
     {
         // Two pixels to a row, so the plane keeps its shape.
         int left = 4, top = Top * 2 + 2, across = width - 10, down = s.Height - top - 6;
-        double centreX = 0.5, centreY = 0.5;
-        if (_zoom > 1 && Chosen is { } chosen)
+        _area = (left, top, across, down, width);
+        // Another book came to the front: the map goes to it when it is outside or at the very edge.
+        const double Middle = 0.9;
+        if (Chosen is { } chosen && chosen.Id != _followed)
         {
-            double half = 0.5 / _zoom;
-            centreX = Math.Clamp(chosen.X, half, 1 - half);
-            centreY = Math.Clamp(chosen.Y, half, 1 - half);
+            _followed = chosen.Id;
+            if (_zoom > 1 ? !Sees(chosen, Middle) : !Sees(chosen, 1)) _centre = (chosen.X, chosen.Y);
         }
         (int X, int Y) At(double x, double y) =>
-            (left + (int)(((x - centreX) * _zoom + 0.5) * across), top + (int)(((y - centreY) * _zoom + 0.5) * down));
+            (left + (int)Math.Floor(((x - _centre.X) * _zoom + 0.5) * across), top + (int)Math.Floor(((y - _centre.Y) * _zoom + 0.5) * down));
         bool Inside((int X, int Y) p) => p.X >= 1 && p.X < width - 1 && p.Y >= top - 1 && p.Y < s.Height - 3;
 
         var places = map.Points.Where(point => _books.ContainsKey(point.Id)).Select(point => (point, at: At(point.X, point.Y))).Where(p => Inside(p.at)).ToArray();
@@ -106,22 +174,38 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
         }
 
         var taken = new List<(int Row, int From, int To)>();
+        var titled = new HashSet<string> { Session.Current?.Id ?? "" };
         if (byId.TryGetValue(Session.Current?.Id ?? "", out var here))
         {
             Ring(s, here.X, here.Y);
             Label(s, taken, here.X + 4, here.Y / 2, Session.Current!.Title.Cut(30).Bold(), Look.White, width, here.X - 3);
         }
         foreach (var id in light.OrderByDescending(pair => pair.Value).Take(MostTitles).Select(pair => pair.Key).Where(byId.ContainsKey))
-            Label(s, taken, byId[id].X + 3, byId[id].Y / 2, MarkupParser.Escape(_books[id].Title.Cut(24)), PixelSurface.Lerp(Look.Dim, Look.Ink, light[id]), width, byId[id].X - 2);
-        if (light.Count > 0) return;
-        foreach (var region in map.Regions)
+            if (id != Session.Current?.Id && Label(s, taken, byId[id].X + 3, byId[id].Y / 2, MarkupParser.Escape(_books[id].Title.Cut(24)), PixelSurface.Lerp(Look.Dim, Look.Ink, light[id]), width, byId[id].X - 2)) titled.Add(id);
+        foreach (var region in light.Count > 0 ? [] : map.Regions)
         {
             var at = At(region.X, region.Y);
             if (Inside(at)) Label(s, taken, at.X - region.Name.Length / 2, at.Y / 2, MarkupParser.Escape(region.Name), Look.Amber, width, null);
         }
         // A small library has no regions, and room for the titles.
-        if (map.Regions.Length > 0) return;
-        foreach (var (point, at) in places) Label(s, taken, at.X + 3, at.Y / 2, MarkupParser.Escape(_books[point.Id].Title.Cut(24)), Look.Text, width, at.X - 2);
+        if (_zoom >= TitlesFrom || light.Count == 0 && map.Regions.Length == 0) DrawTitles(s, taken, [.. places.Where(p => !titled.Contains(p.point.Id))], places.ToLookup(p => p.at.Y / 2, p => p.at.X), width);
+    }
+
+    /// <summary>
+    /// The titles that fit without covering another title or another book. The long books come first, so that a title
+    /// stays while the map moves.
+    /// </summary>
+    private void DrawTitles(PixelSurface s, List<(int Row, int From, int To)> taken, (MapPoint Point, (int X, int Y) At)[] places, ILookup<int, int> dots, int width)
+    {
+        const int Longest = 24;
+        foreach (var (point, at) in places.OrderByDescending(p => _books[p.Point.Id].Pages).ThenBy(p => p.Point.Id, StringComparer.Ordinal))
+        {
+            var title = MarkupParser.Escape(_books[point.Id].Title.Cut(Longest));
+            int row = at.Y / 2, length = MarkupParser.StripLength(title), right = at.X + 3, left = at.X - 2 - length;
+            bool Fits(int x) => x >= 1 && x + length < width && !dots[row].Any(dot => dot >= x - 1 && dot <= x + length);
+            if (Fits(right) && Label(s, taken, right, row, title, Look.Text, width, null)) continue;
+            if (Fits(left)) Label(s, taken, left, row, title, Look.Text, width, null);
+        }
     }
 
     /// <summary>How strongly the search is in each book: the share of its pages, against the strongest ones.</summary>
@@ -154,13 +238,14 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
     }
 
     /// <summary>Writes a label where no other is; at the left of <paramref name="leftOf"/> when it does not fit at the right.</summary>
-    private static void Label(PixelSurface s, List<(int Row, int From, int To)> taken, int x, int row, string markup, SharpConsoleUI.Color color, int width, int? leftOf)
+    private static bool Label(PixelSurface s, List<(int Row, int From, int To)> taken, int x, int row, string markup, SharpConsoleUI.Color color, int width, int? leftOf)
     {
         int length = MarkupParser.StripLength(markup);
         if (x + length > width - 1) x = leftOf is { } edge ? edge - length : width - 1 - length;
-        if (x < 1 || row < Top || row > s.Rows - 2 || taken.Exists(t => t.Row == row && x <= t.To + 1 && t.From <= x + length + 1)) return;
+        if (x < 1 || row < Top || row > s.Rows - 2 || taken.Exists(t => t.Row == row && x <= t.To + 1 && t.From <= x + length + 1)) return false;
         taken.Add((row, x, x + length));
         s.Text(x, row, markup, color, Look.Back);
+        return true;
     }
 
     private void DrawCard(PixelSurface s, Book book, int x)
