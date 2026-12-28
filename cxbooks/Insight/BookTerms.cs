@@ -44,6 +44,8 @@ public static class BookTerms
                 if (!word.StartsSentence) tally.Inside++;
                 if (word.LooksLikeName) tally.Named++;
                 var form = word.Text.ToLowerInvariant();
+                // A word in capitals does not say which sigma ends it.
+                if (form[^1] == 'σ') form = form[..^1] + 'ς';
                 tally.Forms[form] = tally.Forms.GetValueOrDefault(form) + 1;
             }
         }

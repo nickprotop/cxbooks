@@ -68,6 +68,10 @@ public class InsightTests
     }
 
     [Fact]
+    public void A_word_in_capitals_is_shown_with_the_right_final_sigma() =>
+        Assert.Equal("βασιλιάς", Assert.Single(BookTerms.Of(["ΒΑΣΙΛΙΆΣ ΒΑΣΙΛΙΆΣ ΒΑΣΙΛΙΆΣ"])).Form);
+
+    [Fact]
     public void Terms_survive_saving()
     {
         var terms = BookTerms.Of(["Treasure treasure treasure, said Silver to Silver and Silver"]);

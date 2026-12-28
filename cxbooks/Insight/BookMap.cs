@@ -25,7 +25,7 @@ public sealed record BookMap(MapPoint[] Points, MapRegion[] Regions)
 
     private sealed record Saved(int Version, string[] Books, BookMap Map);
     /// <summary>Goes up when words are counted or compared in another way.</summary>
-    private const int Version = 2;
+    private const int Version = 3;
 
     /// <summary>
     /// Makes the map, or loads the last one when the books are still the same. The words of each book are kept in

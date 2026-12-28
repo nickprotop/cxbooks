@@ -82,6 +82,8 @@ public sealed class OptionsDialog
             else return;
             e.Handled = true;
         };
+        covers.Ready += _picture.Refresh;
+        _window.OnClosed += (_, _) => covers.Ready -= _picture.Refresh;
         FillControls();
         system.AddWindow(_window);
         _window.FocusManager.SetFocus(_rail, FocusReason.Programmatic);
@@ -299,7 +301,7 @@ public sealed class OptionsDialog
             int columns = Math.Max(1, (s.Width + 1) / (Width + 1)), rows = Math.Max(0, (s.Height - FirstCover) / (Height + 2)), at = 0;
             foreach (var book in readable.OrderByDescending(book => book.Words).Take(columns * rows))
             {
-                if (_covers.Get(book, Width, Height) is { } cover)
+                if (_covers.Get(book, Width, Height, out bool loading) is { } cover)
                 {
                     for (int y = 0; y < Height; y++)
                     {
@@ -310,7 +312,7 @@ public sealed class OptionsDialog
                         }
                     }
                 }
-                else
+                else if (!loading)
                 {
                     Screen.DrawPlainCover(s, book, at % columns * (Width + 1), FirstCover + at / columns * (Height + 2), Width, Height);
                 }
@@ -374,9 +376,13 @@ public sealed class OptionsDialog
 
     private async Task CloseAsync()
     {
-        if (IsDirty && await Dialogs.ConfirmAsync(_system, "Not saved yet", "Save the changes before closing?", "Save", "Discard", parent: _window))
-            _system.EnqueueOnUIThread(Save);
-        _system.EnqueueOnUIThread(() => _window.Close());
+        var answer = IsDirty ? await SaveQuestion.AskAsync(_system, _window) : SaveAnswer.Discard;
+        if (answer == SaveAnswer.GoBack) return;
+        _system.EnqueueOnUIThread(() =>
+        {
+            if (answer == SaveAnswer.Save) Save();
+            _window.Close();
+        });
     }
 
     #endregion

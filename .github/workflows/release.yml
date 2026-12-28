@@ -96,7 +96,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd artifacts
-          find . -type f -name "cxbooks-*" -exec sha256sum {} \; | sed 's|  \./[^/]*/||' > SHA256SUMS
+          find . -type f -name "cxbooks-*" -exec sha256sum {} \; | sed 's|  \./.*/|  |' > SHA256SUMS
           cat SHA256SUMS
 
       - name: Generate changelog

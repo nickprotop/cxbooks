@@ -50,6 +50,12 @@ public class AppTests
             Assert.Fail($"The screen never showed '{text}':\n{Screen}");
         }
 
+        public async Task SeesNoMore(string text)
+        {
+            for (int i = 0; i < 200 && Screen.Contains(text); i++) await Task.Delay(50);
+            Assert.DoesNotContain(text, Screen);
+        }
+
         public void Dispose() => _running.Dispose();
     }
 
@@ -127,6 +133,36 @@ public class AppTests
         app.Key(ConsoleKey.Escape);
         await app.Sees("No page has this word");
         Assert.Equal([test.Medicine], Options.Load(Path.Combine(test.Data, "options.json")).OffFolders);
+    }
+
+    [Fact]
+    public async Task Esc_goes_back_to_changes_that_are_not_saved_and_discard_drops_them()
+    {
+        using var test = Books();
+        using var app = new App(test, query: "influenza");
+        await app.Sees("2 pages in 1 of 8 books");
+        app.Key(ConsoleKey.O, '\u000f', ConsoleModifiers.Control);
+        await app.Sees("Search in this folder");
+        app.Key(ConsoleKey.Tab, '\t');
+        app.Key(ConsoleKey.Tab, '\t');
+        app.Key(ConsoleKey.Tab, '\t');
+        app.Key(ConsoleKey.Spacebar, ' ');
+        await app.Sees("Ctrl+S saves");
+        for (int i = 0; i < 2; i++)
+        {
+            app.Key(ConsoleKey.Escape);
+            await app.Sees("Save the changes before closing?");
+            app.Key(ConsoleKey.Escape);
+            await app.SeesNoMore("Save the changes before closing?");
+            await app.Sees("Ctrl+S saves");
+        }
+        app.Key(ConsoleKey.Escape);
+        await app.Sees("Save the changes before closing?");
+        app.Key(ConsoleKey.RightArrow);
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.SeesNoMore("Search in this folder");
+        Assert.Empty(app.Session.Options.OffFolders);
+        await app.Sees("2 pages in 1 of 8 books");
     }
 
     [Fact]

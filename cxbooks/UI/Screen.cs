@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 using Cxbooks.Library;
 using SharpConsoleUI;
 using SharpConsoleUI.Drawing;
-using SharpConsoleUI.Imaging;
 using SharpConsoleUI.Parsing;
 
 namespace Cxbooks.UI;
@@ -35,9 +34,10 @@ public abstract class Screen(Session session, Covers covers)
 
     protected void DrawCover(PixelSurface s, Book book, int x, int y, int width, int height, double strength = 1)
     {
-        if (covers.Get(book, width, height) is not { } cover)
+        if (covers.Get(book, width, height, out bool loading) is not { } cover)
         {
-            DrawPlainCover(s, book, x, y, width, height, strength);
+            if (loading) s.FillRect(x, y, width, height, Look.Panel);
+            else DrawPlainCover(s, book, x, y, width, height, strength);
             return;
         }
         for (int j = 0; j < height; j++)
@@ -121,21 +121,5 @@ public abstract class Screen(Session session, Covers covers)
         }
         double top = Math.Max(1e-9, smooth.Max());
         return [.. smooth.Select(value => value / top)];
-    }
-}
-
-/// <summary>The covers, made small once for each size.</summary>
-public sealed class Covers(LibraryStore library)
-{
-    private readonly Dictionary<(string, int, int), PixelBuffer?> _ready = [];
-
-    /// <summary>A cover in pixels, two for each row; null when the book has none.</summary>
-    public PixelBuffer? Get(Book book, int width, int height)
-    {
-        if (_ready.TryGetValue((book.Id, width, height), out var cover)) return cover;
-        var file = library.CoverPath(book);
-        try { cover = File.Exists(file) ? PixelBuffer.FromFile(file).Resize(width, height) : null; }
-        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException) { cover = null; }
-        return _ready[(book.Id, width, height)] = cover;
     }
 }

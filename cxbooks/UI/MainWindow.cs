@@ -28,7 +28,7 @@ public sealed class MainWindow
 
     public MainWindow(ConsoleWindowSystem system, Session session)
     {
-        (_system, _session, _covers) = (system, session, new Covers(session.Library));
+        (_system, _session, _covers) = (system, session, new Covers(system, session.Library));
         _library = new LibraryScreen(session, _covers);
         _screens = [new SearchScreen(session, _covers), new MapScreen(session, _covers), new XRayScreen(session, _covers), _library];
         _screen = _library;
@@ -44,6 +44,7 @@ public sealed class MainWindow
             _canvas.Refresh();
         };
         session.Changed += _canvas.Refresh;
+        _covers.Ready += _canvas.Refresh;
         session.Library.Changed += LibraryChanged;
         session.Library.Updated += () => system.EnqueueOnUIThread(() => session.SearchAgain(keepBook: true));
     }
@@ -143,8 +144,9 @@ public sealed class MainWindow
         }
         else
         {
-            if (_screen is not LibraryScreen) DrawSearchBox(s);
+            // The box after the screen, or the light of a star near the top would shine over it.
             _screen.Draw(s);
+            if (_screen is not LibraryScreen) DrawSearchBox(s);
             DrawFrame(s);
         }
         s.Present(graphics, Look.Back);
