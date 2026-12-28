@@ -17,7 +17,7 @@ public class InsightTests
     {
         var pages = Enumerable.Range(0, 30).Select(page =>
             (page < 15 ? "και τότε η Σόνια είπε στη μητέρα της Σόνιας πως θα φύγει. " : "και τότε ο Λούζιν είπε κάτι και έφυγε. ") + new string((char)('α' + page % 17), 3 + page)).ToArray();
-        var xray = XRay.Of("book", pages, []);
+        var xray = XRay.Of("book", pages);
 
         Assert.True(xray.IsStory);
         Assert.Equal(["Λούζιν", "Σόνια"], xray.People.Select(person => person.Name).Order());
@@ -26,14 +26,43 @@ public class InsightTests
         Assert.All(sonia.OnPage[15..], times => Assert.Equal(0, times));
     }
 
-    [Fact]
-    public void An_xray_of_a_textbook_shows_the_subjects_it_was_given()
+    /// <summary>A textbook of three chapters. Every page has words of its own and "patients".</summary>
+    private static string[] Textbook() => [.. Enumerable.Range(0, 60).Select(page =>
     {
-        var pages = Enumerable.Range(0, 20).Select(page => page == 7 ? "Seizures. The seizure stops." : "Common text about nothing.").ToArray();
-        var xray = XRay.Of("book", pages, ["seizure"]);
+        var chapter = page < 20 ? "kidney kidney kidney dialysis dialysis" : page < 40 ? "epilepsy epilepsy epilepsy seizure seizure" : "thyroid thyroid thyroid goitre goitre";
+        var migraine = page is 25 or 31 or 36 or 55 ? "migraine" : "";
+        return $"top\npatients with {chapter} {migraine} and other patients of page{(char)('a' + page % 26)}\nbottom";
+    })];
+
+    [Fact]
+    public void The_subjects_of_a_textbook_are_its_chapters_in_their_order()
+    {
+        var xray = XRay.Of("book", Textbook());
         Assert.False(xray.IsStory);
-        Assert.Equal(2, Assert.Single(xray.Subjects).OnPage[7]);
-        Assert.Equal(2, xray.Subjects[0].Total);
+        Assert.Equal(["kidney", "epilepsy", "thyroid"], xray.Subjects.Select(subject => subject.Name));
+        Assert.Equal(60, xray.Subjects[1].OnPage[20..40].Sum());
+        Assert.Equal(60, xray.Subjects[1].Total);
+    }
+
+    [Fact]
+    public void What_goes_with_a_word_is_on_its_pages_and_not_everywhere()
+    {
+        var pages = Textbook();
+        var xray = XRay.Of("book", pages);
+        var going = xray.GoingWith([.. pages.Select(page => page.Contains("epilepsy") ? 3 : 0)], form => form == "epilepsy");
+        Assert.Equal(["seizure", "migraine"], going.Select(strand => strand.Name));
+        Assert.Empty(xray.GoingWith(new int[60], _ => false));
+        Assert.Empty(xray.GoingWith([.. Enumerable.Repeat(1, 60)], _ => false));
+    }
+
+    [Fact]
+    public void A_short_name_goes_with_another_in_a_story()
+    {
+        var pages = Enumerable.Range(0, 40).Select(page =>
+            $"top\nand then {(page < 12 ? "Mina said to Dracula that she knew him, and Mina left" : "he said to her that she was late")} {new string((char)('a' + page % 26), 6)}\nbottom").ToArray();
+        var xray = XRay.Of("book", pages);
+        Assert.True(xray.IsStory);
+        Assert.Contains("Mina", xray.GoingWith([.. pages.Select(page => page.Contains("Dracula") ? 1 : 0)], form => form == "dracula").Select(strand => strand.Name));
     }
 
     [Fact]

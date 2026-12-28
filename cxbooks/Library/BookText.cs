@@ -61,6 +61,13 @@ public static partial class BookText
         }
     }
 
+    /// <summary>Small letters, with the right sigma at the end: a word in capitals does not say which one it is.</summary>
+    public static string Lower(string word)
+    {
+        var lower = word.ToLowerInvariant();
+        return lower.EndsWith('σ') ? lower[..^1] + 'ς' : lower;
+    }
+
     /// <summary>
     /// Whether a word is the noise that some old PDFs give instead of Greek, where most letters are Latin ones
     /// with accents.

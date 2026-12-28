@@ -13,19 +13,19 @@ public sealed class XRayScreen : Screen
     private const int TextRows = 9;
     private const int NameWidth = 18;
     private const int CountWidth = 9;
-    private bool? _people;
+    private View? _view;
     private int _strand, _page;
     private string? _placedFor;
-    private (string Key, Strand Strand)? _typed;
+    private Search? _typed;
 
     public XRayScreen(Session session, Covers covers) : base(session, covers) => session.CurrentChanged += Forget;
 
     public override string Name => "X-ray";
-    public override string Hint => "↑↓ line   ←→ page   PgUp PgDn book   F2 people or subjects";
+    public override string Hint => "↑↓ line   ←→ page   PgUp PgDn book   F2 related, subjects, names";
 
     private void Forget()
     {
-        _people = null;
+        _view = null;
         _strand = 0;
         _placedFor = null;
     }
@@ -33,35 +33,53 @@ public sealed class XRayScreen : Screen
     public override void Shown()
     {
         if (Session.Current is null) Session.Bring(Readable().FirstOrDefault());
-        // The subjects of a textbook come from the map.
-        Session.WantMap();
     }
 
     private Book[] Readable() => Session.Found is { Hits.Length: > 0 } found
         ? [.. found.Hits.Select(hit => hit.Book)]
         : [.. Session.Library.Books.Where(book => book.State == BookState.Text).OrderBy(book => book.Title, StringComparer.CurrentCulture)];
 
-    private bool ShowsPeople(XRay xray) => _people ?? (xray.IsStory && xray.People.Length > 0 || xray.Subjects.Length == 0);
+    private enum View { GoingWith, Subjects, People }
 
-    /// <summary>The lines: the searched word first, and then the people or the subjects.</summary>
-    private Strand[] Strands(XRay xray)
+    /// <summary>What there is to show of the book, what fits it best first.</summary>
+    private View[] Views(XRay xray)
     {
-        var strands = ShowsPeople(xray) ? xray.People : xray.Subjects;
-        if (Typed(xray) is not { Total: > 0 } typed || BookText.Matcher(Session.Query, Session.Options.WholeWord) is not { } matcher) return strands;
-        // Somebody the search already shows needs no second line.
-        return [typed, .. strands.Where(strand => !strand.Forms.All(matcher.IsMatch))];
+        var views = xray.IsStory ? new[] { View.GoingWith, View.People, View.Subjects } : [View.GoingWith, View.Subjects, View.People];
+        return [.. views.Where(view => view switch
+        {
+            View.GoingWith => Typed(xray) is { GoingWith.Length: > 0 },
+            View.People => xray.People.Length > 0,
+            _ => xray.Subjects.Length > 0
+        })];
     }
 
-    private Strand? Typed(XRay xray)
+    private View? Shows(XRay xray) => Views(xray) is not { Length: > 0 } views ? null : _view is { } wanted && views.Contains(wanted) ? wanted : views[0];
+
+    /// <summary>The lines: the searched word first, and then what goes with it, the subjects or the people.</summary>
+    private Strand[] Strands(XRay xray)
     {
-        if (BookText.Matcher(Session.Query, Session.Options.WholeWord) is not { } matcher) return null;
+        var typed = Typed(xray);
+        var strands = Shows(xray) switch { View.GoingWith => typed!.GoingWith, View.Subjects => xray.Subjects, View.People => xray.People, _ => [] };
+        if (typed is not { Strand.Total: > 0 } || BookText.Matcher(Session.Query, Session.Options.WholeWord) is not { } matcher) return strands;
+        // Somebody the search already shows needs no second line.
+        return [typed.Strand, .. strands.Where(strand => !strand.Forms.All(matcher.IsMatch))];
+    }
+
+    private sealed record Search(string Key, Strand Strand, Strand[] GoingWith);
+
+    private Search? Typed(XRay xray)
+    {
+        if (BookText.Matcher(Session.Query, Session.Options.WholeWord) is not { } matcher)
+        {
+            if (_typed is not null) Forget();
+            return _typed = null;
+        }
         var key = $"{xray.BookId} {Session.Options.WholeWord} {Session.Query}";
-        if (_typed?.Key == key) return _typed.Value.Strand;
+        if (_typed?.Key == key) return _typed;
         var strand = new Strand(Session.Query.Trim(), [], [.. Enumerable.Range(0, xray.Pages).Select(page => matcher.Count(BookText.Fold(PageOf(Session.Current!, page))))]);
-        _typed = (key, strand);
-        _placedFor = null;
-        _strand = 0;
-        return strand;
+        _typed = new Search(key, strand, xray.GoingWith(strand.OnPage, matcher.IsMatch));
+        Forget();
+        return _typed;
     }
 
     public override bool Key(ConsoleKeyInfo key)
@@ -75,9 +93,10 @@ public sealed class XRayScreen : Screen
             case ConsoleKey.PageUp: Step(-1); return true;
             case ConsoleKey.PageDown: Step(1); return true;
             case ConsoleKey.F2:
-                if (Session.CurrentXRay() is { } xray)
+                if (Session.CurrentXRay() is { } xray && Shows(xray) is { } shown)
                 {
-                    _people = !ShowsPeople(xray);
+                    var views = Views(xray);
+                    _view = views[(Array.IndexOf(views, shown) + 1) % views.Length];
                     Pick(0);
                 }
                 return true;
@@ -133,8 +152,8 @@ public sealed class XRayScreen : Screen
             s.TextCentered(s.Rows / 2, "Reading the whole book", Look.Dim);
             return;
         }
-        var facts = $"{book.Pages:N0} pages   {book.Words:N0} words   {(ShowsPeople(xray) ? "names" : "subjects")}";
-        s.Text(s.Width - 4 - facts.Length, Top + 1, facts, Look.Dim);
+        var facts = $"{book.Pages:N0} pages   {book.Words:N0} words   {Shows(xray) switch { View.GoingWith => $"what goes with {Session.Query.Trim().Cut(20)}", View.Subjects => "subjects", View.People => "names", _ => "" }}";
+        s.Text(s.Width - 4 - facts.Length, Top + 1, MarkupParser.Escape(facts), Look.Dim);
 
         var strands = Strands(xray);
         if (strands.Length == 0)

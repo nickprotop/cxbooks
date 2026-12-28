@@ -16,12 +16,14 @@ public sealed record XRay(string BookId, bool IsStory, int Pages, Strand[] Peopl
 {
     private const int MostStrands = 10;
     private const int FewestTimes = 8;
+    private const int FewestPages = 3;
     private const double NameShare = 0.85;
     private const int ShortestName = 3;
     private const int ShortestRoot = 4;
     // Stories talk: someone says something to somebody, over and over. Textbooks hardly do.
     private const double StoryShare = 0.004;
     private static readonly HashSet<string> Talk = ["ειπε", "ειπα", "ρωτησε", "απαντησε", "μου", "σου", "said", "asked", "she", "her", "him"];
+    private static readonly HashSet<string> Addresses = ["https"];
     private static readonly char[] GreekEndings = ['α', 'ε', 'η', 'ι', 'ο', 'υ', 'ω'];
 
     /// <summary>
@@ -37,29 +39,35 @@ public sealed record XRay(string BookId, bool IsStory, int Pages, Strand[] Peopl
         return root.ToString();
     }
 
-    private sealed class Tally(int pages)
+    /// <summary>A word or a name of the book while it is being read, and afterwards to compare with others.</summary>
+    internal sealed class Tally
     {
-        public int Inside, Named;
-        public readonly int[] OnPage = new int[pages];
+        public int Inside, Named, Total;
+        public readonly List<(int Page, int Times)> On = [];
         public readonly Dictionary<string, int> Written = [];
         public readonly HashSet<string> Forms = [];
 
-        public void Add(Word word, int page)
+        public void Add(Word word, string written, int page)
         {
-            OnPage[page]++;
-            Written[word.Text] = Written.GetValueOrDefault(word.Text) + 1;
+            Total++;
+            if (On.Count > 0 && On[^1].Page == page) On[^1] = (page, On[^1].Times + 1); else On.Add((page, 1));
+            Written[written] = Written.GetValueOrDefault(written) + 1;
             Forms.Add(word.Folded);
         }
 
-        public Strand ToStrand() => new(Written.MaxBy(form => form.Value).Key, Forms, OnPage);
+        public Strand ToStrand(int pages)
+        {
+            var onPage = new int[pages];
+            foreach (var (page, times) in On) onPage[page] = times;
+            return new Strand(Written.MaxBy(form => form.Value).Key, Forms, onPage);
+        }
     }
 
     /// <summary>Reads a book.</summary>
-    /// <param name="subjects">The words that set the book apart, from the map; they become its subjects.</param>
-    public static XRay Of(string bookId, string[] pages, IEnumerable<string> subjects)
+    public static XRay Of(string bookId, string[] pages)
     {
         var names = new Dictionary<string, Tally>();
-        var topics = subjects.Select(word => BookTerms.StemOf(BookText.Fold(word))).OfType<string>().Distinct().ToDictionary(stem => stem, _ => new Tally(pages.Length));
+        var topics = new Dictionary<string, Tally>();
         long words = 0, talk = 0;
         var clean = BookText.WithoutRunningLines(pages);
         for (int page = 0; page < clean.Length; page++)
@@ -68,21 +76,54 @@ public sealed record XRay(string BookId, bool IsStory, int Pages, Strand[] Peopl
             {
                 words++;
                 if (Talk.Contains(word.Folded)) talk++;
-                if (BookTerms.StemOf(word.Folded) is { } stem && topics.TryGetValue(stem, out var topic)) topic.Add(word, page);
+                if (BookTerms.StemOf(word.Folded) is { } stem && !BookText.IsGarbled(word.Text) && !Addresses.Contains(word.Folded))
+                    Of(topics, stem).Add(word, word.LooksLikeName ? word.Text : BookText.Lower(word.Text), page);
                 if (word.Folded.Length < ShortestName || char.IsDigit(word.Folded[0])) continue;
-                var root = RootOf(word.Folded);
-                if (!names.TryGetValue(root, out var name)) names[root] = name = new Tally(pages.Length);
+                var name = Of(names, RootOf(word.Folded));
                 if (!word.StartsSentence)
                 {
                     name.Inside++;
                     if (word.LooksLikeName) name.Named++;
                 }
-                if (char.IsUpper(word.Text[0])) name.Add(word, page);
+                if (char.IsUpper(word.Text[0])) name.Add(word, word.Text, page);
             }
         }
-        var people = names.Values.Where(name => name.Named >= FewestTimes && name.Named >= name.Inside * NameShare)
-            .Select(name => name.ToStrand()).OrderByDescending(strand => strand.Total).Take(MostStrands).ToArray();
-        var about = topics.Values.Where(topic => topic.Forms.Count > 0).Select(topic => topic.ToStrand()).Take(MostStrands).ToArray();
-        return new XRay(bookId, talk > words * StoryShare, pages.Length, people, about);
+        bool story = talk > words * StoryShare;
+        var people = names.Values.Where(name => name.Named >= FewestTimes && name.Named >= name.Inside * NameShare).OrderByDescending(name => name.Total).ToArray();
+        var subjects = Concentration.Subjects([.. topics.Values.Where(topic => topic.Total >= FewestTimes)], pages.Length, MostStrands);
+        // Short words are mostly grammar, but Mina is somebody. In a textbook short names are only abbreviations.
+        var shortNames = story ? people.Where(name => name.Forms.All(form => form.Length < BookTerms.ShortestWord)) : [];
+        return new XRay(bookId, story, pages.Length, [.. people.Take(MostStrands).Select(name => name.ToStrand(pages.Length))], [.. subjects.Select(topic => topic.ToStrand(pages.Length))])
+        {
+            Words = [.. topics.Values.Concat(shortNames).Where(word => word.On.Count >= FewestPages)]
+        };
+
+        static Tally Of(Dictionary<string, Tally> tallies, string key) => tallies.TryGetValue(key, out var tally) ? tally : tallies[key] = new Tally();
+    }
+
+    /// <summary>Every word that is on a few pages.</summary>
+    internal Tally[] Words { get; init; } = [];
+
+    /// <summary>
+    /// The words that go together with something: they are on its pages much more often than on the other pages.
+    /// </summary>
+    /// <param name="onPage">How often each page has it.</param>
+    /// <param name="isItself">Whether a word is what was asked for, so that it does not go with itself.</param>
+    public Strand[] GoingWith(int[] onPage, Func<string, bool> isItself)
+    {
+        int with = onPage.Count(times => times > 0), without = Pages - with;
+        if (with < FewestPages || without == 0) return [];
+        return [.. Words.Select(word => (word, bond: Bond(word))).Where(pair => pair.bond > 0).OrderByDescending(pair => pair.bond)
+            .Where(pair => !pair.word.Forms.Any(isItself)).Take(MostStrands).Select(pair => pair.word.ToStrand(Pages))];
+
+        // How surprising the shared pages would be if the two had nothing to do with each other (the log-likelihood ratio).
+        double Bond(Tally word)
+        {
+            int both = word.On.Count(on => onPage[on.Page] > 0), alone = word.On.Count - both;
+            if (both < FewestPages || (double)both / with <= (double)alone / without) return 0;
+            return Part(both) + Part(with - both) + Part(alone) + Part(without - alone) - Part(with) - Part(without)
+                - Part(both + alone) - Part(Pages - both - alone) + Part(Pages);
+        }
+        static double Part(double count) => count > 0 ? count * Math.Log(count) : 0;
     }
 }

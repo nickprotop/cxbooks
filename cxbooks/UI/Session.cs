@@ -127,8 +127,6 @@ public sealed class Session
                 if (map is not null) Map = map;
                 Error = error ?? Error;
                 Current ??= Library.Books.FirstOrDefault(book => book.State == BookState.Text);
-                // An X-ray made before the map does not know the subjects of its book.
-                _xrays.Clear();
                 Changed?.Invoke();
             });
         });
@@ -140,12 +138,11 @@ public sealed class Session
         if (Current is not { State: BookState.Text } book) return null;
         if (_xrays.TryGetValue(book.Id, out var ready)) return ready;
         if (!_reading.Add(book.Id)) return null;
-        var words = Map?.Points.FirstOrDefault(point => point.Id == book.Id)?.Words ?? [];
         Task.Run(() =>
         {
             XRay? made = null;
             string? error = null;
-            try { made = XRay.Of(book.Id, Library.PagesOf(book), words); }
+            try { made = XRay.Of(book.Id, Library.PagesOf(book)); }
             catch (Exception e) { error = e.Message; }
             _system.EnqueueOnUIThread(() =>
             {

@@ -96,6 +96,34 @@ public class AppTests
     }
 
     [Fact]
+    public async Task The_xray_shows_what_goes_with_the_search_and_F2_the_rest()
+    {
+        using var test = new TestLibrary();
+        test.Add(test.Medicine, "Textbook", [.. Enumerable.Range(0, 60).Select(page =>
+            $"top\npatients of the Smith group with {(page < 30 ? "kidney kidney dialysis" : "epilepsy epilepsy seizure")} {new string((char)('a' + page % 26), 6)}\nbottom")]);
+        using var app = new App(test, query: "epilepsy");
+        await app.Sees("30 pages in 1 of 1 books");
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.Sees("what goes with epilepsy");
+        await app.Sees("seizure   ");
+        Assert.DoesNotContain("kidney", app.Screen);
+        Assert.DoesNotContain("patients   ", app.Screen);
+        app.Key(ConsoleKey.F2);
+        await app.Sees("kidney   ");
+        app.Key(ConsoleKey.F2);
+        await app.Sees("Smith   ");
+        app.Key(ConsoleKey.F2);
+        await app.Sees("what goes with epilepsy");
+        // Without a search the subjects come by themselves, never the names of a textbook.
+        app.Key(ConsoleKey.U, '\u0015', ConsoleModifiers.Control);
+        await app.Sees("kidney   ");
+        // And the page is one of the first line, not the one of the old search.
+        await app.Sees("page 4 ");
+        Assert.DoesNotContain("Smith   ", app.Screen);
+        Assert.Null(app.Session.Map);
+    }
+
+    [Fact]
     public async Task Tab_and_clicks_go_through_the_screens()
     {
         using var test = Books();

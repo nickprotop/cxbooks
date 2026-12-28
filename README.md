@@ -21,8 +21,9 @@ lit. You can search while it is still reading.
   as a peak. The page at the peak is open at the right.
 - **Map.** All the books on a plane, alike ones near each other. cxbooks compares the words of every two books and
   names each region by the words its books share. Type, and the books that have the word light up.
-- **X-ray.** One book from end to end: the people of a novel, or the subjects of a textbook, and the pages they
-  are on. What you type gets a line of its own.
+- **X-ray.** One book from end to end: the people of a novel, or the chapters of a textbook by their main word, and
+  the pages they are on. What you type gets a line of its own, and below it the words that go together with it in
+  that book.
 - **Library.** The covers, and how the reading is going.
 
 | Map | X-ray |
@@ -67,7 +68,7 @@ The first start asks for a folder. `cxbooks status epilepticus` starts with a se
 | arrows | book and page; on the map, the closest book in that direction |
 | `Enter` | X-ray of the book, and back |
 | `PgUp`, `PgDn` | scroll; zoom on the map; other book in the X-ray |
-| `F2` | people or subjects, in the X-ray |
+| `F2` | related words, subjects or names, in the X-ray |
 | `Esc`, `Ctrl+U` | clear the search |
 | `Ctrl+O` | options: folders, search, reading, converters |
 | `Ctrl+Q` | quit |
