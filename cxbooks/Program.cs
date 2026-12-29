@@ -29,7 +29,9 @@ public static class Program
 
         var folder = command.DataFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cxbooks");
         using var library = new LibraryStore(folder, new PdfReader(), new EpubReader(), new WordReader(), new HtmlReader(), new TextFileReader());
-        IConsoleDriver driver = command.Headless ? new HeadlessConsoleDriver(command.Width, command.Height) : new NetConsoleDriver(RenderMode.Buffer);
+        // Every frame is a picture of the whole screen. Over ssh it can arrive in pieces, and the terminal then shows it only when it is complete.
+        IConsoleDriver driver = command.Headless ? new HeadlessConsoleDriver(command.Width, command.Height)
+            : new NetConsoleDriver(new NetConsoleDriverOptions { SynchronizedOutput = true });
         var system = new ConsoleWindowSystem(driver, options: new ConsoleWindowSystemOptions(ShowTopPanel: false, ShowBottomPanel: false));
         system.ThemeStateService.SetTheme(Look.Theme());
         new MainWindow(system, new Session(system, library, Path.Combine(folder, "options.json"))).Start(command.Query);
