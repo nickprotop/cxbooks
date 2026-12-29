@@ -21,10 +21,16 @@ public abstract class Screen(Session session, Covers covers)
     /// <summary>The keys of this screen, for the last row.</summary>
     public abstract string Hint { get; }
 
+    /// <summary>What a search found, for the search box, when this screen says it in its own way.</summary>
+    public virtual string? Counts(Found found, int searched) => null;
+
     public abstract void Draw(PixelSurface s);
 
     /// <summary>Handles a key; false leaves it to the main window.</summary>
     public abstract bool Key(ConsoleKeyInfo key);
+
+    /// <summary>The book on a cell that a double click opens in the X-ray, or null.</summary>
+    public virtual Book? BookAt(int column, int row) => null;
 
     /// <summary>A click on a cell.</summary>
     public virtual void Click(int column, int row) { }
@@ -80,30 +86,74 @@ public abstract class Screen(Session session, Covers covers)
         return page < _text!.Value.Pages.Length ? _text.Value.Pages[page] : "";
     }
 
-    /// <summary>Writes a page into a box, from a little before the first word that is lit.</summary>
-    protected static void DrawPageText(PixelSurface s, string page, Func<string, bool> isLit, int x, int row, int width, int rows)
+    protected static string NothingFound(string query) => BookText.QueryWords(query).Length > 1 ? "No page has all these words" : "No page has this word";
+
+    /// <summary>
+    /// PDFs have joined letters like ﬁ, and many terminals draw them wider than their one cell, over the next letter.
+    /// </summary>
+    private static readonly (string Joined, string Letters)[] Joined = [("ﬀ", "ff"), ("ﬁ", "fi"), ("ﬂ", "fl"), ("ﬃ", "ffi"), ("ﬄ", "ffl"), ("ﬅ", "st"), ("ﬆ", "st")];
+
+    private static string Apart(string text) => Joined.Aggregate(text, (all, pair) => all.Replace(pair.Joined, pair.Letters));
+
+    private (string Id, int Page, string Query) _scrolledFor;
+    private int _scrolled;
+
+    /// <summary>Moves the text of the page in front by some rows.</summary>
+    protected void ScrollText(int rows) => _scrolled += rows;
+
+    /// <summary>
+    /// Writes a page of a book into a box, from a little before the first word that is lit, or from where it was
+    /// scrolled to. Another page or another search starts at its own place.
+    /// </summary>
+    protected void DrawPageText(PixelSurface s, Book book, int page, Func<string, bool> isLit, int x, int row, int width, int rows)
     {
-        const int WordsBefore = 40;
-        const int LettersInWord = 6;
-        var words = Spaces.Split(page.Normalize().Trim());
-        int first = Math.Max(0, Array.FindIndex(words, word => isLit(BookText.Fold(word)))), column = 0, end = row + rows;
+        const int RowsBefore = 3;
+        if (_scrolledFor != (book.Id, page, Session.Query)) (_scrolledFor, _scrolled) = ((book.Id, page, Session.Query), 0);
+        if (rows <= 0) return;
+        var lines = Lines(PageOf(book, page), width);
+        int lit = Math.Max(0, lines.FindIndex(line => line.Any(word => isLit(BookText.Fold(word.Text)))));
         // Near the end of a page it starts earlier, so that the box is full.
-        int fits = width * rows / LettersInWord, from = Math.Max(0, Math.Min(first - WordsBefore, words.Length - fits));
-        foreach (var whole in words.Skip(from))
+        int last = Math.Max(0, lines.Count - rows), start = Math.Clamp(lit - RowsBefore, 0, last), first = Math.Clamp(start + _scrolled, 0, last);
+        _scrolled = first - start;
+        for (int i = 0; i < Math.Min(rows, lines.Count - first); i++)
+        {
+            foreach (var word in lines[first + i])
+            {
+                bool light = isLit(BookText.Fold(word.Text));
+                s.Text(x + word.Column, row + i, MarkupParser.Escape(word.Text), light ? Look.Dark : Look.Text, light ? Look.Amber : null);
+            }
+        }
+        if (lines.Count > rows) DrawScrollbar(s, x + width + 1, row * 2, rows * 2, first, rows, lines.Count);
+    }
+
+    /// <summary>The words of a page in lines that fit a width.</summary>
+    private static List<List<(int Column, string Text)>> Lines(string page, int width)
+    {
+        var lines = new List<List<(int, string)>>();
+        int column = 0;
+        foreach (var whole in Spaces.Split(Apart(page.Normalize().Trim())))
         {
             var word = whole.Cut(width);
             if (word.Length == 0) continue;
             int length = MarkupParser.StripLength(MarkupParser.Escape(word));
-            if (column + length > width)
+            if (lines.Count == 0 || column + length > width)
             {
+                lines.Add([]);
                 column = 0;
-                row++;
             }
-            if (row >= end) return;
-            bool lit = isLit(BookText.Fold(word));
-            s.Text(x + column, row, MarkupParser.Escape(word), lit ? Look.Dark : Look.Text, lit ? Look.Amber : null);
+            lines[^1].Add((column, word));
             column += length + 1;
         }
+        return lines;
+    }
+
+    /// <summary>Which part of something long is on the screen.</summary>
+    protected static void DrawScrollbar(PixelSurface s, int x, int y, int height, int first, int shown, int all)
+    {
+        if (shown >= all || height <= 0) return;
+        int thumb = Math.Max(2, (int)((long)height * shown / all)), at = (int)((long)(height - thumb) * first / (all - shown));
+        s.FillRect(x, y, 1, height, Look.Faint);
+        s.FillRect(x, y + at, 1, thumb, Look.Cyan);
     }
 
     /// <summary>

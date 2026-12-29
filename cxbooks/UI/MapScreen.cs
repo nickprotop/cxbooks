@@ -133,6 +133,7 @@ public sealed class MapScreen(Session session, Covers covers) : Screen(session, 
             s.TextCentered(s.Rows / 2, progress, Look.Dim);
             return;
         }
+        Session.StartSomewhere();
         _books = Session.Library.Books.ToDictionary(book => book.Id);
         bool wide = s.Width >= WideEnough;
         int width = wide ? s.Width - CardWidth - 2 : s.Width;

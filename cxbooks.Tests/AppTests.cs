@@ -123,6 +123,295 @@ public class AppTests
         Assert.Null(app.Session.Map);
     }
 
+    [Fact]
+    public async Task The_xray_takes_the_book_that_is_most_about_the_word_and_shows_the_covers_of_the_others()
+    {
+        using var test = new TestLibrary();
+        string[] Pages(int with, int all) => [.. Enumerable.Range(0, all).Select(page => $"top\n{(page < with ? "tendon" : "nothing")} here\nbottom")];
+        test.Add(test.Medicine, "Thick", Pages(30, 200));
+        test.Add(test.Medicine, "Middle", Pages(20, 60));
+        test.Add(test.Medicine, "Thin", Pages(18, 20));
+        test.Add(test.Medicine, "Leaflet", Pages(2, 2));
+        using var app = new App(test);
+        await app.Sees("The library is ready");
+        for (int i = 0; i < 3; i++) app.Key(ConsoleKey.Tab, '\t');
+        await app.Sees("No book is chosen");
+        app.Type("tendon");
+        await app.Sees("18 pages of this book, in 4 of 4 books");
+        await app.Sees("1 of 4");
+        app.Key(ConsoleKey.PageDown);
+        await app.Sees("2 of 4");
+        // The covers come over the lines, and go by themselves.
+        await app.Sees("Medicine   20 pages   2 of 4");
+        Assert.Equal("Middle", app.Session.Current!.Title);
+        await app.SeesNoMore("Medicine   20 pages   2 of 4");
+        app.Key(ConsoleKey.PageDown);
+        await app.Sees("Medicine   30 pages   3 of 4");
+        // The cover at the left of the one in front is the book before.
+        int row = Array.FindIndex(app.Screen.Split('\n'), line => line.Contains("Medicine   30 pages"));
+        app.Driver.SimulateClick(new Point(75 - 14, row - 7));
+        await app.Sees("Medicine   20 pages   2 of 4");
+        Assert.Equal("Middle", app.Session.Current!.Title);
+        // Another key puts them away at once.
+        app.Key(ConsoleKey.DownArrow);
+        await app.SeesNoMore("Medicine   20 pages   2 of 4");
+        // The search still begins with the most pages.
+        Assert.Equal("Thick", app.Session.Found!.Hits[0].Book.Title);
+        // Without a word they are in the order of their titles.
+        app.Key(ConsoleKey.U, '\u0015', ConsoleModifiers.Control);
+        await app.SeesNoMore("of this book, in");
+        app.Key(ConsoleKey.PageUp);
+        await app.Sees("1 of 4");
+        Assert.Equal("Leaflet", app.Session.Current!.Title);
+    }
+
+    [Fact]
+    public async Task Joined_letters_are_shown_apart()
+    {
+        using var test = Books();
+        using var app = new App(test, query: "influenza");
+        await app.Sees("The influenza virus");
+    }
+
+    /// <summary>The sea in the X-ray, chosen in the search, and nothing typed.</summary>
+    private static async Task<App> OpenSea(TestLibrary test)
+    {
+        var app = new App(test, query: "θάλασσ");
+        await app.Sees("2 pages in 1 of 8 books");
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.Sees("2 pages of this book, in 1 of 8 books");
+        app.Key(ConsoleKey.Escape);
+        await app.Sees("type a word");
+        Assert.Equal("The Sea", app.Session.Current!.Title);
+        return app;
+    }
+
+    [Fact]
+    public async Task Typing_in_the_xray_keeps_the_book()
+    {
+        using var test = Books();
+        using var app = await OpenSea(test);
+        await app.Sees("this book");
+        app.Type("seizure");
+        await app.Sees("not in this book, in 6 of 8 books");
+        await app.Sees("seizure is not in this book");
+        Assert.Equal("The Sea", app.Session.Current!.Title);
+        app.Key(ConsoleKey.U, '\u0015', ConsoleModifiers.Control);
+        app.Type("νότ");
+        await app.Sees("1 page of this book, in 1 of 8 books");
+        await app.SeesNoMore("is not in this book");
+        Assert.Equal("The Sea", app.Session.Current!.Title);
+    }
+
+    [Fact]
+    public async Task A_second_Esc_in_the_xray_lets_the_book_go_until_another_is_chosen()
+    {
+        using var test = Books();
+        using var app = await OpenSea(test);
+        await app.Sees("Esc no book");
+        app.Key(ConsoleKey.Escape);
+        await app.Sees("No book is chosen");
+        Assert.DoesNotContain("The Sea", app.Screen);
+        Assert.Null(app.Session.Current);
+        app.Type("seizure");
+        await app.Sees("12 pages of this book, in 6 of 8 books");
+        await app.Sees("best match");
+        Assert.StartsWith("Extra", app.Session.Current!.Title);
+        // It came with the word, and goes with it.
+        app.Key(ConsoleKey.Escape);
+        await app.Sees("No book is chosen");
+        await app.Sees("type a word");
+        // Every screen can do without a book.
+        foreach (var next in new[] { "The library is ready", "Type a word, or a few", "Closest books", "No book is chosen" })
+        {
+            app.Key(ConsoleKey.Tab, '\t');
+            await app.Sees(next);
+        }
+        app.Type("seizure");
+        await app.Sees("best match");
+        // When no page has the words, the last match is not one.
+        app.Type(" giraffe");
+        await app.Sees("No page has all these words");
+        Assert.DoesNotContain("best match", app.Screen);
+        for (int i = 0; i < " giraffe".Length; i++) app.Key(ConsoleKey.Backspace, '\b');
+        await app.Sees("best match");
+        app.Key(ConsoleKey.PageDown);
+        await app.SeesNoMore("best match");
+        var chosen = app.Session.Current;
+        app.Key(ConsoleKey.Escape);
+        app.Type("θάλασσ");
+        await app.Sees("not in this book, in 1 of 8 books");
+        Assert.Equal(chosen, app.Session.Current);
+    }
+
+    [Fact]
+    public async Task The_search_shows_the_best_match_when_the_book_of_the_xray_does_not_have_the_word()
+    {
+        using var test = Books();
+        using var app = await OpenSea(test);
+        app.Type("seizure");
+        await app.Sees("seizure is not in this book");
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.Sees("72 pages in 6 of 8 books");
+        Assert.Equal(app.Session.Found!.Hits[0].Book, app.Session.Current);
+        // And a book chosen there is held again.
+        app.Key(ConsoleKey.DownArrow);
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.Sees("12 pages of this book, in 6 of 8 books");
+        Assert.Equal(app.Session.Found.Hits[1].Book, app.Session.Current);
+        app.Key(ConsoleKey.Escape);
+        app.Type("θάλασσ");
+        await app.Sees("not in this book, in 1 of 8 books");
+        Assert.Single(app.Session.Found.Hits);
+        Assert.StartsWith("Extra", app.Session.Current!.Title);
+    }
+
+    [Fact]
+    public async Task The_library_is_used_with_keys_clicks_and_the_wheel()
+    {
+        using var test = new TestLibrary();
+        // More than the wall has room for, in one order: a small screen, and one reader.
+        for (int i = 0; i < 90; i++) test.Add(test.Novels, $"Book {i:00}", TestLibrary.Filler);
+        new Options([test.Novels], Readers: 1).Save(Path.Combine(test.Data, "options.json"));
+        using var app = new App(test, 80, 40);
+        await app.Sees("The library is ready");
+        string[] titles = [.. test.Library.Books.Select(book => book.Title)];
+        string? Chosen() => app.Session.Current?.Title;
+        async Task Chooses(int at)
+        {
+            await app.Sees(titles[at] + "  ");
+            Assert.Equal(titles[at], Chosen());
+        }
+
+        app.Key(ConsoleKey.Home);
+        await Chooses(0);
+        app.Key(ConsoleKey.RightArrow);
+        await Chooses(1);
+        app.Key(ConsoleKey.LeftArrow);
+        await Chooses(0);
+        app.Key(ConsoleKey.UpArrow);
+        await Chooses(0);
+        app.Key(ConsoleKey.End);
+        await Chooses(89);
+        app.Key(ConsoleKey.DownArrow);
+        await Chooses(89);
+        app.Key(ConsoleKey.Home);
+        await Chooses(0);
+
+        // One click chooses and stays here, and the wheel moves the wall under it.
+        app.Driver.SimulateClick(new Point(4, 10));
+        await Task.Delay(200);
+        await Chooses(0);
+        app.Driver.SimulateMouseEvent([MouseFlags.WheeledDown], new Point(4, 10));
+        await Task.Delay(200);
+        Assert.Equal(titles[0], Chosen());
+        await Task.Delay(600);
+        app.Driver.SimulateClick(new Point(4, 10));
+        for (int i = 0; i < 100 && Chosen() == titles[0]; i++) await Task.Delay(30);
+        int columns = Array.IndexOf(titles, Chosen());
+        Assert.InRange(columns, 5, 20);
+        await Chooses(columns);
+
+        // From here a row is known.
+        app.Key(ConsoleKey.DownArrow);
+        await Chooses(columns * 2);
+        app.Key(ConsoleKey.UpArrow);
+        await Chooses(columns);
+        app.Key(ConsoleKey.PageDown);
+        for (int i = 0; i < 100 && Chosen() == titles[columns]; i++) await Task.Delay(30);
+        Assert.Equal(0, Array.IndexOf(titles, Chosen()) % columns);
+        app.Key(ConsoleKey.PageUp);
+        await Chooses(columns);
+
+        await Task.Delay(600);
+        app.Key(ConsoleKey.Home);
+        await Chooses(0);
+        app.Driver.SimulateDoubleClick(new Point(4, 10));
+        await app.Sees("PgUp PgDn book");
+        Assert.Equal(titles[0], Chosen());
+    }
+
+    [Fact]
+    public async Task A_scan_can_be_chosen_in_the_library_but_has_no_xray()
+    {
+        using var test = new TestLibrary();
+        test.Add(test.Novels, "Scan", "");
+        using var app = new App(test);
+        await app.Sees("The library is ready");
+        app.Key(ConsoleKey.Home);
+        await app.Sees("a scan without text");
+        app.Key(ConsoleKey.Enter, '\r');
+        await Task.Delay(200);
+        await app.Sees("The library is ready");
+        Assert.Null(app.Session.Current);
+    }
+
+    [Fact]
+    public async Task The_wheel_scrolls_the_results_and_the_page()
+    {
+        using var test = new TestLibrary();
+        for (int i = 0; i < 20; i++)
+            test.Add(test.Novels, $"Book {i:00}", TestLibrary.Filler, "whale " + string.Join(' ', Enumerable.Range(0, 1500).Select(word => $"w{word}")));
+        using var app = new App(test, query: "whale");
+        await app.Sees("20 pages in 20 of 20 books");
+        var hits = app.Session.Found!.Hits;
+        await app.Sees(hits[0].Book.Title);
+        void Wheel(int column, MouseFlags way) => app.Driver.SimulateMouseEvent([way], new Point(column, 25));
+
+        for (int i = 0; i < 30; i++) Wheel(20, MouseFlags.WheeledDown);
+        await app.Sees(hits[19].Book.Title);
+        Assert.Equal(hits[0].Book, app.Session.Current);
+        // A key brings the chosen book back.
+        app.Key(ConsoleKey.DownArrow);
+        await app.SeesNoMore(hits[19].Book.Title);
+        Assert.Equal(hits[1].Book, app.Session.Current);
+        app.Key(ConsoleKey.End);
+        await app.Sees(hits[19].Book.Title);
+        Assert.Equal(hits[19].Book, app.Session.Current);
+
+        await app.Sees(" w20 ");
+        Assert.DoesNotContain("w1499", app.Screen);
+        for (int i = 0; i < 100; i++) Wheel(130, MouseFlags.WheeledDown);
+        await app.Sees("w1499");
+        for (int i = 0; i < 100; i++) Wheel(130, MouseFlags.WheeledUp);
+        await app.Sees("whale w0 ");
+        Assert.Equal(hits[19].Book, app.Session.Current);
+
+        app.Driver.SimulateDoubleClick(new Point(20, 8));
+        await app.Sees("PgUp PgDn book");
+    }
+
+    [Fact]
+    public async Task Two_words_have_a_line_each_in_the_xray_and_open_where_they_meet()
+    {
+        using var test = new TestLibrary();
+        test.Add(test.Novels, "Voyage", [.. Enumerable.Range(0, 60).Select(page => "top\n" + page switch
+        {
+            < 20 => "ship ship ship anchor",
+            40 => "ship and captain",
+            > 30 and < 50 => "captain captain bridge",
+            _ => "nothing"
+        } + "\nbottom")]);
+        using var app = new App(test, query: "ship captain");
+        await app.Sees("1 pages in 1 of 1 books");
+        app.Key(ConsoleKey.Enter, '\r');
+        await app.Sees("1 page of this book, in 1 of 1 books");
+        await app.Sees("page 41 ");
+        string? Line(string word) => app.Screen.Split('\n').FirstOrDefault(line => line.TrimStart().StartsWith(word + "  "))?.Trim();
+        Assert.EndsWith(" 61", Line("ship"));
+        Assert.EndsWith(" 37", Line("captain"));
+        // They meet too seldom to say what goes with both, so it is what goes with one of them.
+        await app.Sees("what goes with ship or captain");
+
+        // A word that is not there says so, and the other keeps its line.
+        app.Key(ConsoleKey.U, '\u0015', ConsoleModifiers.Control);
+        app.Type("ship giraffe");
+        await app.Sees("giraffe is not in this book");
+        await app.Sees("no page of this book, in 0 of 1 books");
+        Assert.EndsWith(" 61", Line("ship"));
+        Assert.Null(Line("giraffe"));
+    }
+
     /// <summary>Where a text is on the map, without the card at its right.</summary>
     private static Point Where(App app, string text)
     {

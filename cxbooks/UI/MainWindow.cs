@@ -38,7 +38,7 @@ public sealed class MainWindow
         _canvas.CanvasMouseClick += (_, e) => Click(e.CanvasX, e.CanvasY);
         _canvas.Dragged += (column, row, columns, rows) => Mouse(() => _screen.Drag(column, row, columns, rows));
         _canvas.Wheeled += (column, row, up) => Mouse(() => _screen.Wheel(column, row, up));
-        _canvas.DoubleClicked += (column, row) => Mouse(() => _screen.DoubleClick(column, row));
+        _canvas.DoubleClicked += (column, row) => Mouse(() => DoubleClick(column, row));
         _window = new WindowBuilder(system).HideTitle().Borderless().Maximized().WithBackgroundColor(Look.Back).AddControl(_canvas).BuildAndShow();
         _window.PreviewKeyPressed += (_, e) =>
         {
@@ -82,8 +82,13 @@ public sealed class MainWindow
 
     private void Show(Screen screen)
     {
-        _screen = screen;
-        screen.Shown();
+        // The first screen is there before it is shown, and a click on the tab in front changes nothing.
+        if (screen != _screen || screen is not XRayScreen)
+        {
+            (_session.Holds, _session.WantsMostAbout) = (false, false);
+            _screen = screen;
+            screen.Shown();
+        }
         _canvas.Refresh();
     }
 
@@ -109,7 +114,7 @@ public sealed class MainWindow
                 Show(_screens[(Array.IndexOf(_screens, _screen) + by) % _screens.Length]);
                 return true;
             case ConsoleKey.Enter:
-                if (_session.Current is not null) Show(_screens[_screen is XRayScreen ? 0 : 2]);
+                if (_session.Current is not null || _screen is XRayScreen) Show(_screens[_screen is XRayScreen ? 0 : 2]);
                 return true;
             case ConsoleKey.Escape: _session.SetQuery(""); return true;
             case ConsoleKey.Backspace:
@@ -131,8 +136,18 @@ public sealed class MainWindow
             return;
         }
         _screen.Click(column, row);
-        if (_screen is LibraryScreen && _library.BookAt(column, row) is { State: BookState.Text }) Show(_screens[2]);
         _canvas.Refresh();
+    }
+
+    private void DoubleClick(int column, int row)
+    {
+        if (_screen.BookAt(column, row) is not { } book)
+        {
+            _screen.DoubleClick(column, row);
+            return;
+        }
+        _screen.Click(column, row);
+        if (book.State == BookState.Text) Show(_screens[2]);
     }
 
     private void Mouse(Action act)
@@ -196,7 +211,7 @@ public sealed class MainWindow
         var library = _session.Library;
         int searched = library.Books.Count(book => book.State == BookState.Text && _session.Options.Searches(book));
         var info = _session.Error is { } error ? error
-            : _session.Found is { } found ? $"{found.TotalPages:N0} pages in {found.Hits.Length:N0} of {searched:N0} books, {found.Milliseconds:0} ms"
+            : _session.Found is { } found ? _screen.Counts(found, searched) ?? $"{found.TotalPages:N0} pages in {found.Hits.Length:N0} of {searched:N0} books, {found.Milliseconds:0} ms"
             : $"{searched:N0} books";
         info = info.Cut(s.Width / 2);
         s.Text(s.Width - 5 - info.Length, 3, MarkupParser.Escape(info), _session.Error is null ? Look.Dim : Look.Rose);

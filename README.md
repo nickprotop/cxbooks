@@ -22,8 +22,9 @@ lit. You can search while it is still reading.
 - **Map.** All the books on a plane, alike ones near each other. cxbooks compares the words of every two books and
   names each region by the words its books share. Type, and the books that have the word light up.
 - **X-ray.** One book from end to end: the people of a novel, or the chapters of a textbook by their main word, and
-  the pages they are on. What you type gets a line of its own, and below it the words that go together with it in
-  that book.
+  the pages they are on. Every word you type gets a line of its own, and below it the words that go together
+  with it in that book. The book stays while you type; `Esc` with nothing typed lets it go,
+  and then the book comes that is most about the word. `PgUp` and `PgDn` show the covers around it.
 - **Library.** The covers, and how the reading is going.
 
 | Map | X-ray |
@@ -65,17 +66,18 @@ The first start asks for a folder. `cxbooks status epilepticus` starts with a se
 |---|---|
 | any letter | searches; several words find the pages that have all of them |
 | `Tab`, `Shift+Tab` | next and previous screen |
-| arrows | book and page; on the map, the closest book in that direction |
+| arrows, `Home`, `End` | book and page; on the map, the closest book in that direction |
 | `Enter` | X-ray of the book, and back |
 | `PgUp`, `PgDn` | scroll; zoom on the map; other book in the X-ray |
 | `Shift`+arrows, `Alt`+`W` `A` `S` `D` | move the map; `Home` shows all of it |
 | `F2` | related words, subjects or names, in the X-ray |
-| `Esc`, `Ctrl+U` | clear the search |
+| `Esc`, `Ctrl+U` | clear the search; `Esc` once more in the X-ray lets the book go |
 | `Ctrl+O` | options: folders, search, reading, converters |
 | `Ctrl+Q` | quit |
 
-The tabs, the results, the map and the covers can be clicked. The map moves when you drag it, and the wheel or a
-double click zooms; from near, the books have their titles.
+The tabs, the results, the map and the covers can be clicked, and a double click on a result or a cover opens its
+X-ray. The wheel scrolls the results, the covers, and the page that is open. The map moves when you drag it, and
+the wheel or a double click zooms; from near, the books have their titles.
 
 ## Good to know
 

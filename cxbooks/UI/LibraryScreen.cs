@@ -18,12 +18,60 @@ public sealed class LibraryScreen(Session session, Covers covers) : Screen(sessi
     private readonly Queue<(long Time, long Words)> _recent = new();
     private readonly List<double> _rates = [];
     private (int Columns, int Rows) _wall = (1, 1);
-    private Book[] _shown = [];
+    private Book[] _books = [], _shown = [];
+    private int _first;
+    private string? _chosen;
+    private bool _bringChosen;
 
     public override string Name => "Library";
-    public override string Hint => "click a cover for its X-ray";
+    public override string Hint => "arrows book   PgUp PgDn page   Enter X-ray";
 
-    public override bool Key(ConsoleKeyInfo key) => false;
+    private int ChosenAt => _chosen is null ? -1 : Array.FindIndex(_books, book => book.Id == _chosen);
+
+    public override void Shown()
+    {
+        _chosen = Session.IsOnlyAStart ? null : Session.Current?.Id;
+        _bringChosen = true;
+    }
+
+    public override bool Key(ConsoleKeyInfo key)
+    {
+        int page = _wall.Columns * _wall.Rows, at = ChosenAt;
+        switch (key.Key)
+        {
+            case ConsoleKey.LeftArrow: Go(at - 1); return true;
+            case ConsoleKey.RightArrow: Go(at + 1); return true;
+            case ConsoleKey.UpArrow: Go(at - _wall.Columns >= 0 ? at - _wall.Columns : at); return true;
+            case ConsoleKey.DownArrow: Go(at + _wall.Columns); return true;
+            case ConsoleKey.PageUp: Go(at - page); return true;
+            case ConsoleKey.PageDown: Go(at + page); return true;
+            case ConsoleKey.Home: Go(0); return true;
+            case ConsoleKey.End: Go(_books.Length - 1); return true;
+            // A book without text has no X-ray, and the one that was in front before is not what is chosen here.
+            case ConsoleKey.Enter: return at >= 0 && _books[at].State != BookState.Text;
+            default: return false;
+        }
+
+        // Before anything is chosen, a key starts from what is on the screen.
+        void Go(int to)
+        {
+            if (_books.Length > 0) Choose(_books[Math.Clamp(at < 0 && key.Key is not (ConsoleKey.Home or ConsoleKey.End) ? _first * _wall.Columns : to, 0, _books.Length - 1)]);
+        }
+    }
+
+    /// <summary>A book without text can be chosen too, to see what it is, but it is never in front on the other screens.</summary>
+    private void Choose(Book book)
+    {
+        _chosen = book.Id;
+        _bringChosen = true;
+        if (book.State != BookState.Text) return;
+        // New books do not take it away.
+        Session.Holds = true;
+        Session.Bring(book);
+    }
+
+    /// <summary>Moves the wall by one row of covers. The chosen book stays chosen.</summary>
+    public override void Wheel(int column, int row, bool up) => _first += up ? -1 : 1;
 
     /// <summary>Takes one more point for the graph of the speed.</summary>
     public void Measure()
@@ -38,7 +86,7 @@ public sealed class LibraryScreen(Session session, Covers covers) : Screen(sessi
     }
 
     /// <summary>The book on a cell of the wall.</summary>
-    public Book? BookAt(int column, int row)
+    public override Book? BookAt(int column, int row)
     {
         int x = (column - 3) / (_cover.Width + 1), y = (row * 2 - FirstPixel) / (_cover.Height + 2);
         if (column < 3 || row * 2 < FirstPixel || x >= _wall.Columns || y >= _wall.Rows) return null;
@@ -48,7 +96,7 @@ public sealed class LibraryScreen(Session session, Covers covers) : Screen(sessi
 
     public override void Click(int column, int row)
     {
-        if (BookAt(column, row) is { State: BookState.Text } book) Session.Bring(book);
+        if (BookAt(column, row) is { } book) Choose(book);
     }
 
     public override void Draw(PixelSurface s)
@@ -72,7 +120,13 @@ public sealed class LibraryScreen(Session session, Covers covers) : Screen(sessi
         DrawWall(s, books, library.Done);
 
         int row = s.Rows - BelowWall;
-        if (books.Length > 0)
+        if (ChosenAt is >= 0 and var at)
+        {
+            var book = _books[at];
+            var what = book.State switch { BookState.Text => $"{book.Pages:N0} pages, {book.Words:N0} words", BookState.Scan => "a scan without text", _ => "could not be read" };
+            s.Text(3, row, $"{book.Title.Cut(s.Width - 66).Bold()}  {book.Author.Cut(26).In(Look.Dim)}  {what.In(Look.Dim)}", Look.Amber);
+        }
+        else if (books.Length > 0)
             s.Text(3, row, $"{(library.Done ? "last" : "now")}  {books[^1].Title.Cut(s.Width - 50).Bold()}  {books[^1].Author.Cut(26).In(Look.Dim)}", Look.Ink);
         DrawSpeed(s, row + 1, library.Done);
         int right = s.Width - 32;
@@ -99,13 +153,22 @@ public sealed class LibraryScreen(Session session, Covers covers) : Screen(sessi
         _cover = Array.Find(Sizes, size => Wall(size) is var wall && wall.Columns * wall.Rows >= expected);
         if (_cover.Width == 0) _cover = Sizes[^1];
         _wall = Wall(_cover) is { Rows: > 0 } fits ? fits : (Wall(_cover).Columns, 1);
-        _shown = [.. books.Where(book => Session.Options.ShowScans || book.State == BookState.Text).TakeLast(_wall.Columns * _wall.Rows)];
+        _books = [.. books.Where(book => Session.Options.ShowScans || book.State == BookState.Text)];
+        int rows = (_books.Length + _wall.Columns - 1) / _wall.Columns, chosen = ChosenAt, last = Math.Max(0, rows - _wall.Rows);
+        bool comingIn = !done && chosen < 0 && Session.Library.WordsRead > 0;
+        if (comingIn) _first = last;
+        else if (_bringChosen && chosen >= 0) _first = Math.Clamp(_first, chosen / _wall.Columns - _wall.Rows + 1, chosen / _wall.Columns);
+        _bringChosen = false;
+        _first = Math.Clamp(_first, 0, last);
+        _shown = [.. _books.Skip(_first * _wall.Columns).Take(_wall.Columns * _wall.Rows)];
         for (int i = 0; i < _shown.Length; i++)
         {
             int x = 3 + i % _wall.Columns * (_cover.Width + 1), y = FirstPixel + i / _wall.Columns * (_cover.Height + 2);
-            if (!done && i == _shown.Length - 1) s.FillRect(x - 1, y - 1, _cover.Width + 2, _cover.Height + 2, Look.Amber);
+            bool newest = comingIn && i == _shown.Length - 1;
+            if (newest || _shown[i].Id == _chosen) s.FillRect(x - 1, y - 1, _cover.Width + 2, _cover.Height + 2, newest ? Look.Cyan : Look.Amber);
             DrawCover(s, _shown[i], x, y, _cover.Width, _cover.Height, _shown[i].State == BookState.Text ? 1 : ScanStrength);
         }
+        DrawScrollbar(s, s.Width - 2, FirstPixel - 1, _wall.Rows * (_cover.Height + 2), _first, _wall.Rows, rows);
     }
 
     private void DrawSpeed(PixelSurface s, int row, bool done)

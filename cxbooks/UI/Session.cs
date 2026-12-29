@@ -8,6 +8,7 @@ namespace Cxbooks.UI;
 public sealed class Session
 {
     private const int CloseTogether = 8;
+    private const int FewestPages = 5;
     private readonly ConsoleWindowSystem _system;
     private readonly string _optionsFile;
     private readonly Dictionary<string, XRay> _xrays = [];
@@ -33,6 +34,25 @@ public sealed class Session
     /// <summary>The book in front, on every screen.</summary>
     public Book? Current { get; private set; }
 
+    /// <summary>Whether nobody chose the book in front: the map took one, to have a place to start from.</summary>
+    public bool IsOnlyAStart { get; private set; }
+
+    /// <summary>Whether the book in front stays there while another word is typed, as in the X-ray.</summary>
+    public bool Holds { get; set; }
+
+    /// <summary>Whether the best match is the book that is most about the words, as in the X-ray, which shows only one.</summary>
+    public bool WantsMostAbout { get; set; }
+
+    /// <summary>
+    /// The results with the books first that have the words on the largest part of their pages. A thick book has nearly
+    /// every word on more pages than a thin one that is all about it. A few pages say nothing, so those books come last.
+    /// </summary>
+    public static Book[] MostAbout(Found found) =>
+    [
+        .. found.Hits.Where(hit => hit.Pages.Length >= FewestPages).OrderByDescending(hit => (double)hit.Pages.Length / hit.Book.Pages)
+            .Concat(found.Hits.Where(hit => hit.Pages.Length < FewestPages).OrderByDescending(hit => hit.Pages.Length)).Select(hit => hit.Book)
+    ];
+
     /// <summary>The map, or null before the first one is ready.</summary>
     public BookMap? Map { get; private set; }
 
@@ -50,11 +70,21 @@ public sealed class Session
 
     public void Bring(Book? book)
     {
+        IsOnlyAStart = false;
         if (book?.Id == Current?.Id) return;
         Current = book;
         CurrentChanged?.Invoke();
         Changed?.Invoke();
     }
+
+    /// <summary>A book for the map to start from, when none is chosen.</summary>
+    public void StartSomewhere()
+    {
+        if (Current is null) (Current, IsOnlyAStart) = (Library.Books.FirstOrDefault(book => book.State == BookState.Text), true);
+    }
+
+    /// <summary>Draws again after a while, for something that goes away by itself.</summary>
+    public void DrawLater(TimeSpan wait) => Task.Delay(wait).ContinueWith(_ => _system.EnqueueOnUIThread(() => Changed?.Invoke()));
 
     public void SetQuery(string query)
     {
@@ -67,6 +97,7 @@ public sealed class Session
     public void SearchAgain(bool keepBook)
     {
         int number = ++_search;
+        keepBook |= Holds;
         var (query, options) = (Query, Options);
         Task.Run(() =>
         {
@@ -79,8 +110,8 @@ public sealed class Session
                 // A newer key made this answer old.
                 if (number != _search) return;
                 (Found, Error) = (found, error);
-                bool kept = keepBook && Current is not null && (found is null || found.Hits.Any(hit => hit.Book.Id == Current.Id));
-                if (!kept && found?.Hits.FirstOrDefault() is { } first) Bring(first.Book);
+                bool kept = Holds || keepBook && Current is not null && (found is null || found.Hits.Any(hit => hit.Book.Id == Current.Id));
+                if (!kept && found is { Hits.Length: > 0 }) Bring(WantsMostAbout ? MostAbout(found)[0] : found.Hits[0].Book);
                 Changed?.Invoke();
             });
         });
@@ -126,7 +157,6 @@ public sealed class Session
                 (_mapping, _mappedBooks, MapProgress) = (false, books, null);
                 if (map is not null) Map = map;
                 Error = error ?? Error;
-                Current ??= Library.Books.FirstOrDefault(book => book.State == BookState.Text);
                 Changed?.Invoke();
             });
         });
